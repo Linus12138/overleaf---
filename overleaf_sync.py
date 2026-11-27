@@ -9,8 +9,33 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-PROJECT_FOLDER = Path(r"D:\Dev\projects\My-paper")
+CONFIG_FILE = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "OverleafSync" / "project-folder.txt"
 
+
+def load_project_folder():
+    if CONFIG_FILE.is_file():
+        saved = Path(CONFIG_FILE.read_text(encoding="utf-8").strip())
+        if saved.is_absolute() and saved.is_dir():
+            return saved
+
+    while True:
+        raw = input(r"请输入项目总目录的完整路径（例如 D:\My-paper）：")
+        raw = raw.strip().strip('"').strip()
+        folder = Path(raw).expanduser()
+
+        if not folder.is_absolute():
+            print("请输入完整路径，例如 D:\\项目总目录。")
+            continue
+
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            CONFIG_FILE.write_text(str(folder), encoding="utf-8")
+        except OSError as error:
+            print(f"无法使用这个目录或保存设置：{error}")
+            continue
+
+        return folder
 
 def olcli_command():
     cmd = shutil.which("olcli.cmd")
@@ -41,10 +66,10 @@ def parse_request(request):
 def select_folder(value):
     name = value.strip().strip('"“”').strip()
     if not name or name.endswith(".") or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or os.path.isreserved(name):
-        raise ValueError("请输入 My-paper 下的一级子文件夹名称，例如 ACL-paper。")
+        raise ValueError("请输入 项目总目录 下的一级子文件夹名称，例如 ACL-paper。")
     folder = PROJECT_FOLDER / name
     if folder.is_symlink() or folder.is_junction():
-        raise ValueError(f"请选择 My-paper 下的普通文件夹：{folder}")
+        raise ValueError(f"请选择 项目总目录 下的普通文件夹：{folder}")
     return folder
 
 
@@ -87,12 +112,12 @@ def execute(command, action, values, ask=input, run=subprocess.run):
         project = (values[0] if values else ask("Overleaf 项目名或 ID：")).strip()
         if not project or project.startswith("-"):
             raise ValueError("请输入有效的项目名或 ID。")
-        folder = select_folder(values[1] if len(values) == 2 else ask("下载到 My-paper 里的哪个子文件夹："))
+        folder = select_folder(values[1] if len(values) == 2 else ask("下载到 项目总目录 里的哪个子文件夹："))
         download_project(command, project, folder, run)
         print(f"下载完成：{folder}")
         return
 
-    folder = select_folder(values[0] if values else ask("上传 My-paper 里的哪个子文件夹："))
+    folder = select_folder(values[0] if values else ask("上传 项目总目录 里的哪个子文件夹："))
     if not (folder / ".olcli.json").is_file():
         raise ValueError("此文件夹没有项目关联信息。请选用 olcli 下载时的项目文件夹。")
     run([*command, "push", str(folder), "--dry-run"], check=True)
@@ -104,6 +129,8 @@ def execute(command, action, values, ask=input, run=subprocess.run):
 
 
 def main():
+    global PROJECT_FOLDER
+    PROJECT_FOLDER = load_project_folder()
     command = [*olcli_command(), "--timeout", "20000"]
     env = os.environ.copy()
     if os.name == "nt" and not any(env.get(key) for key in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY")):
